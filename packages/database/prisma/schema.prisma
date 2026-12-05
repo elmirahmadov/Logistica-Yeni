@@ -1,0 +1,409 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  phone        String   @unique
+  email        String?  @unique
+  role         String   @default("driver")
+  passwordHash String   @map("password_hash")
+  isActive     Boolean  @default(true) @map("is_active")
+  fullName     String   @map("full_name")
+  department   String?
+  permissions  Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+  driver       Driver?
+
+  @@map("users")
+}
+
+model Carrier {
+  id            String   @id @default(cuid())
+  name          String
+  taxId         String   @map("tax_id")
+  contactPerson String   @map("contact_person")
+  phone         String
+  email         String?
+  country       String
+  address       String?
+  isVerified    Boolean  @default(false) @map("is_verified")
+  orders        Order[]
+  drivers       Driver[]
+
+  @@map("carrier_companies")
+}
+
+model Customer {
+  id               String            @id @default(cuid())
+  name             String
+  taxId            String            @map("tax_id")
+  country          String            @default("Azərbaycan")
+  city             String            @default("Bakı")
+  billingAddress   String?           @map("billing_address")
+  contactPerson    String?           @map("contact_person")
+  contactPhone     String            @map("contact_phone")
+  email            String?
+  status           String            @default("ACTIVE")
+  paymentTermsDays Int               @default(30) @map("payment_terms_days")
+  notes            String?
+  createdAt        DateTime          @default(now()) @map("created_at")
+  contacts         CustomerContact[]
+  loads            Load[]
+  orders           Order[]
+
+  @@map("customers")
+}
+
+model CustomerContact {
+  id         String   @id @default(cuid())
+  customerId String   @map("customer_id")
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name       String
+  role       String?
+  phone      String
+  email      String?
+  isPrimary  Boolean  @default(false) @map("is_primary")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("customer_contacts")
+}
+
+model Driver {
+  id                   String           @id @default(cuid())
+  userId               String           @unique @map("user_id")
+  user                 User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  carrierId            String?          @map("carrier_company_id")
+  carrier              Carrier?         @relation(fields: [carrierId], references: [id])
+  firstName            String           @map("first_name")
+  lastName             String           @map("last_name")
+  phone                String
+  licenseNumber        String?          @map("license_number")
+  licenseCategories    String?          @map("license_categories")
+  plateNumber          String?          @map("plate_number")
+  availability         String           @default("BOSH")
+  lastGpsLat           Float?           @map("last_gps_lat")
+  lastGpsLng           Float?           @map("last_gps_lng")
+  lastGpsCity          String?          @map("last_gps_city")
+  gpsUpdatedAt         DateTime?        @map("gps_updated_at")
+  createdAt            DateTime         @default(now()) @map("created_at")
+  vehicles             Vehicle[]
+  loads                Load[]
+  inquiries            LoadInquiry[]
+  orders               Order[]
+  trips                Trip[]
+  expenses             DriverExpense[]
+  requests             AdminRequest[]
+  messages             DriverMessage[]
+
+  @@map("drivers")
+}
+
+model Vehicle {
+  id            String  @id @default(cuid())
+  driverId      String  @map("driver_id")
+  driver        Driver  @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  vehicleType   String  @map("vehicle_type")
+  plateNumber   String  @map("plate_number")
+  brand         String?
+  trailerType   String? @map("trailer_type")
+  capacityCbm   Float?  @map("capacity_cbm")
+  maxWeightTons Float?  @map("max_cargo_weight_tons")
+
+  @@map("vehicles")
+}
+
+model Load {
+  id                    String        @id @default(cuid())
+  referenceNumber       String        @unique @map("reference_number")
+  customerId            String?       @map("customer_id")
+  customer              Customer?     @relation(fields: [customerId], references: [id])
+  originCity            String        @map("origin_city")
+  originCountry         String        @map("origin_country")
+  destCity              String        @map("dest_city")
+  destCountry           String        @map("dest_country")
+  cargoName             String        @map("cargo_name")
+  cargoWeightTons       Float         @map("cargo_weight_tons")
+  shipmentModel         String        @default("FTL") @map("shipment_model")
+  loadingDate           String        @map("loading_date")
+  requiredTrailerType   String        @map("required_trailer_type")
+  specialRequirements   String?       @map("special_requirements")
+  lifecycle             String        @default("Yeni yük") @map("admin_lifecycle_status")
+  targetPrice           Float?        @map("target_price")
+  currency              String        @default("EUR")
+  salesPrice            Float?        @map("sales_price")
+  confirmedDriverId     String?       @map("confirmed_driver_id")
+  confirmedDriver       Driver?       @relation(fields: [confirmedDriverId], references: [id])
+  createdAt             DateTime      @default(now()) @map("created_at")
+  inquiries             LoadInquiry[]
+  order                 Order?
+
+  @@map("loads")
+}
+
+model LoadInquiry {
+  id             String   @id @default(cuid())
+  loadId         String   @map("load_id")
+  load           Load     @relation(fields: [loadId], references: [id], onDelete: Cascade)
+  driverId       String   @map("driver_id")
+  driver         Driver   @relation(fields: [driverId], references: [id])
+  requestedPrice Float?   @map("requested_price")
+  currency       String   @default("EUR")
+  message        String?
+  status         String   @default("submitted")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@map("load_inquiries")
+}
+
+model Order {
+  id                    String                 @id @default(cuid())
+  referenceNumber       String                 @unique @map("reference_number")
+  loadId                String?                @unique @map("load_id")
+  load                  Load?                  @relation(fields: [loadId], references: [id])
+  customerId            String?                @map("customer_id")
+  customer              Customer?              @relation(fields: [customerId], references: [id])
+  carrierId             String?                @map("carrier_id")
+  carrier               Carrier?               @relation(fields: [carrierId], references: [id])
+  driverId              String?                @map("driver_id")
+  driver                Driver?                @relation(fields: [driverId], references: [id])
+  originCity            String                 @map("origin_city")
+  originCountry         String                 @map("origin_country")
+  destinationCity       String                 @map("destination_city")
+  destinationCountry    String                 @map("destination_country")
+  cargoName             String                 @map("cargo_name")
+  cargoWeightTons       Float                  @map("cargo_weight_tons")
+  salesPrice            Float                  @map("agreed_commercial_price")
+  salesCurrency         String                 @default("EUR") @map("agreed_price_currency")
+  purchasePrice         Float?                 @map("carrier_purchase_price")
+  purchaseCurrency      String                 @default("EUR") @map("carrier_price_currency")
+  status                String                 @default("assigned")
+  dispatcherName        String                 @map("dispatcher_name")
+  specialInstructions   String?                @map("special_instructions")
+  createdAt             DateTime               @default(now()) @map("created_at")
+  lines                 OrderFinancialLine[]
+  expenses              InternalOrderExpense[]
+  documents             OrderDocument[]
+  invoices              Invoice[]
+  trip                  Trip?
+
+  @@map("orders")
+}
+
+model OrderFinancialLine {
+  id          String   @id @default(cuid())
+  orderId     String   @map("order_id")
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  lineType    String   @map("line_type")
+  description String
+  amount      Float
+  currency    String   @default("EUR")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("order_financial_lines")
+}
+
+model InternalOrderExpense {
+  id          String   @id @default(cuid())
+  orderId     String   @map("order_id")
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  expenseType String   @map("expense_type")
+  description String
+  amount      Float
+  currency    String   @default("EUR")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("internal_order_expenses")
+}
+
+model Invoice {
+  id               String           @id @default(cuid())
+  invoiceNumber    String           @unique @map("invoice_number")
+  orderId          String           @map("order_id")
+  order            Order            @relation(fields: [orderId], references: [id])
+  invoiceType      String           @map("invoice_type")
+  counterpartyName String           @map("counterparty_name")
+  totalAmount      Float            @map("total_amount")
+  paidAmount       Float            @default(0) @map("paid_amount")
+  currency         String           @default("EUR")
+  status           String           @default("UNPAID")
+  issueDate        String           @map("issue_date")
+  dueDate          String           @map("due_date")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  items            InvoiceItem[]
+  payments         InvoicePayment[]
+
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id          String  @id @default(cuid())
+  invoiceId   String  @map("invoice_id")
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Float   @default(1)
+  unitPrice   Float   @map("unit_price")
+  totalPrice  Float   @map("total_price")
+  currency    String  @default("EUR")
+
+  @@map("invoice_items")
+}
+
+model InvoicePayment {
+  id            String   @id @default(cuid())
+  invoiceId     String   @map("invoice_id")
+  invoice       Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  paymentDate   String   @map("payment_date")
+  amount        Float
+  currency      String   @default("EUR")
+  paymentMethod String   @default("BANK_TRANSFER") @map("payment_method")
+  bankAccountId String?  @map("bank_account_id")
+  bankAccount   BankAccount? @relation(fields: [bankAccountId], references: [id])
+  referenceNo   String?  @map("reference_no")
+  recordedBy    String?  @map("recorded_by")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("invoice_payments")
+}
+
+model Trip {
+  id              String          @id @default(cuid())
+  referenceNumber String          @unique @map("reference_number")
+  driverId        String          @map("driver_id")
+  driver          Driver          @relation(fields: [driverId], references: [id])
+  orderId         String?         @unique @map("order_id")
+  order           Order?          @relation(fields: [orderId], references: [id])
+  originCity      String          @map("origin_city")
+  originCountry   String          @map("origin_country")
+  destinationCity String          @map("destination_city")
+  destinationCountry String       @map("destination_country")
+  cargoName       String          @map("cargo_name")
+  cargoWeightTons Float           @map("cargo_weight_tons")
+  price           Float           @map("driver_trip_price")
+  currency        String          @default("EUR") @map("driver_price_currency")
+  status          String          @default("planned")
+  plannedLoadingDate String       @map("planned_loading_date")
+  notes           String?
+  createdAt       DateTime        @default(now()) @map("created_at")
+  expenses        DriverExpense[]
+
+  @@map("trips")
+}
+
+model DriverExpense {
+  id          String   @id @default(cuid())
+  driverId    String   @map("driver_id")
+  driver      Driver   @relation(fields: [driverId], references: [id])
+  tripId      String?  @map("trip_id")
+  trip        Trip?    @relation(fields: [tripId], references: [id])
+  type        String
+  category    String
+  amount      Float
+  currency    String   @default("AZN")
+  date        String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("driver_expenses")
+}
+
+model BankAccount {
+  id            String             @id @default(cuid())
+  accountName   String             @map("account_name")
+  accountNumber String             @map("account_number")
+  bankName      String             @map("bank_name")
+  currency      String             @default("AZN")
+  balance       Float              @default(0)
+  accountType   String             @default("BANK") @map("account_type")
+  payments      InvoicePayment[]
+  ledger        LedgerTransaction[]
+
+  @@map("bank_accounts")
+}
+
+model LedgerTransaction {
+  id              String      @id @default(cuid())
+  bankAccountId   String      @map("bank_account_id")
+  bankAccount     BankAccount @relation(fields: [bankAccountId], references: [id])
+  transactionType String      @map("transaction_type")
+  amount          Float
+  currency        String      @default("AZN")
+  category        String
+  description     String
+  createdAt       DateTime    @default(now()) @map("created_at")
+
+  @@map("ledger_transactions")
+}
+
+model OrderDocument {
+  id        String   @id @default(cuid())
+  orderId   String   @map("order_id")
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  docType   String   @map("doc_type")
+  name      String
+  fileUrl   String   @map("file_url")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("order_documents")
+}
+
+model AdminRequest {
+  id          String    @id @default(cuid())
+  requestType String    @map("request_type")
+  driverId    String?   @map("driver_id")
+  driver      Driver?   @relation(fields: [driverId], references: [id])
+  driverName  String    @map("driver_name")
+  fieldTitle  String?   @map("field_title")
+  oldValue    String?   @map("old_value")
+  newValue    String?   @map("new_value")
+  status      String    @default("pending")
+  adminNote   String?   @map("admin_note")
+  details     Json?     @map("details_json")
+  submittedAt DateTime  @default(now()) @map("submitted_at")
+  reviewedAt  DateTime? @map("reviewed_at")
+
+  @@index([requestType, status])
+  @@map("admin_requests")
+}
+
+model DriverMessage {
+  id              String   @id @default(cuid())
+  driverId        String   @map("driver_id")
+  driver          Driver   @relation(fields: [driverId], references: [id])
+  type            String
+  message         String
+  locationShared  Boolean  @default(false) @map("location_shared")
+  latitude        Float?
+  longitude       Float?
+  locationAddress String?  @map("location_address")
+  status          String   @default("sent")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([status])
+  @@map("driver_messages")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  action     String
+  performedBy String  @map("performed_by")
+  details    Json     @map("change_details_json")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+model AppSetting {
+  key   String @id
+  value Json
+
+  @@map("app_settings")
+}

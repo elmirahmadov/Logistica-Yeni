@@ -1,0 +1,42 @@
+name: logis
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: logis
+      POSTGRES_PASSWORD: logis
+      POSTGRES_DB: logis
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - logis-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U logis -d logis"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  logis:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.logis
+    restart: unless-stopped
+    environment:
+      SQL_HOST: postgres
+      SQL_PORT: 5432
+      SQL_USER: logis
+      SQL_PASSWORD: logis
+      SQL_DB_NAME: logis
+      SQL_ADMIN_USER: logis
+      SQL_ADMIN_PASSWORD: logis
+      PORT: 3000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  logis-postgres:
