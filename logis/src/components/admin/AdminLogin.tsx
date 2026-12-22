@@ -4,18 +4,16 @@
  */
 
 import React, { useState } from 'react';
-import { ShieldCheck, Truck, Lock, User, AlertCircle, ArrowLeft, Globe } from 'lucide-react';
+import { ShieldCheck, Truck, Lock, User, AlertCircle, Globe } from 'lucide-react';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { Language } from '../../types';
 
 interface AdminLoginProps {
   onSuccess: (adminData: any) => void;
-  onNavigateToDriverApp: () => void;
 }
 
 export const AdminLogin: React.FC<AdminLoginProps> = ({
   onSuccess,
-  onNavigateToDriverApp,
 }) => {
   const { language, setLanguage } = useTranslation();
   const [identifier, setIdentifier] = useState('');
@@ -63,7 +61,6 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
       passwordPlaceholder: '••••••••',
       submitBtn: 'Daxil ol',
       submittingBtn: 'Giriş edilir...',
-      driverPortalLink: 'Sürücü Mobil Tətbiqinə keçid',
       secNotice: 'Təhlükəsizlik bildirişi: Bütün idarəetmə əməliyyatları və status dəyişiklikləri audit qeydlərinə yazılır.',
     },
     ru: {
@@ -77,7 +74,6 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
       passwordPlaceholder: '••••••••',
       submitBtn: 'Войти в панель',
       submittingBtn: 'Вход...',
-      driverPortalLink: 'Перейти в приложение водителя',
       secNotice: 'Уведомление безопасности: Все действия администратора фиксируются в журнале аудита.',
     },
     en: {
@@ -91,7 +87,6 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
       passwordPlaceholder: '••••••••',
       submitBtn: 'Sign In',
       submittingBtn: 'Signing In...',
-      driverPortalLink: 'Switch to Driver App',
       secNotice: 'Security notice: All administrative actions and approvals are strictly logged.',
     },
   }[language];
@@ -117,7 +112,7 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
           </div>
         </div>
 
-        {/* Right actions: Language selector & Driver app shortcut */}
+        {/* Right actions: Language selector */}
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-lg border border-slate-700/60">
             <Globe className="w-3.5 h-3.5 text-slate-400 ml-1.5" />
@@ -135,14 +130,6 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
               </button>
             ))}
           </div>
-
-          <button
-            onClick={onNavigateToDriverApp}
-            className="flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700 transition"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{labels.driverPortalLink}</span>
-          </button>
         </div>
       </header>
 

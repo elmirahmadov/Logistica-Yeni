@@ -73,6 +73,9 @@ export const RequestsInboxView: React.FC = () => {
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [rejectNote, setRejectNote] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [editDetails, setEditDetails] = useState<Record<string, any>>({});
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
 
   const fetchOverview = async () => {
     try {
@@ -103,6 +106,51 @@ export const RequestsInboxView: React.FC = () => {
       }
     } catch (err) {
       console.error('Error approving request:', err);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const openItem = (type: RequestCategory, item: any) => {
+    setSelectedItem({ type, item });
+    setEditMode(false);
+    setSaveMessage(null);
+    if (type === 'registrations' && item.detailsJson) {
+      try {
+        setEditDetails(JSON.parse(item.detailsJson));
+      } catch {
+        setEditDetails({});
+      }
+    } else {
+      setEditDetails({});
+    }
+  };
+
+  const saveEditedDetails = async () => {
+    if (!selectedItem) return;
+    setActionLoading(true);
+    setSaveMessage(null);
+    try {
+      const res = await fetch(`/api/admin/requests/${selectedItem.item.id}/details`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ details: editDetails, performedBy: 'Admin' }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Yadda saxlanılmadı');
+      await fetchOverview();
+      setSelectedItem({
+        ...selectedItem,
+        item: {
+          ...selectedItem.item,
+          detailsJson: JSON.stringify(json.details || editDetails),
+          driverName: json.driverName || selectedItem.item.driverName,
+        },
+      });
+      setEditMode(false);
+      setSaveMessage('Sürücü məlumatları yeniləndi.');
+    } catch (err: any) {
+      setSaveMessage(err.message);
     } finally {
       setActionLoading(false);
     }
@@ -549,7 +597,7 @@ export const RequestsInboxView: React.FC = () => {
                   {/* Actions */}
                   <div className="flex items-center gap-2 shrink-0">
                     <button
-                      onClick={() => setSelectedItem({ type: activeCategory, item })}
+                      onClick={() => openItem(activeCategory, item)}
                       className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition flex items-center gap-1.5 cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5 text-slate-500" />
@@ -588,7 +636,7 @@ export const RequestsInboxView: React.FC = () => {
                             </button>
                             <button
                               onClick={() => {
-                                setSelectedItem({ type: activeCategory, item });
+                                openItem(activeCategory, item);
                                 setRejectModalOpen(true);
                               }}
                               disabled={actionLoading}
@@ -634,13 +682,51 @@ export const RequestsInboxView: React.FC = () => {
               {/* Category-Specific Detailed Views */}
               {selectedItem.type === 'registrations' && (
                 <div className="space-y-4">
-                  <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-100 text-xs text-blue-900">
-                    <span className="font-bold">Yeni Sürücü Qeydiyyatı Tələbi:</span> Sürücünün
-                    şəxsi məlumatları, sürücülük vəsiqəsi və nəqliyyat vasitəsi qeydiyyatı aşağıda
-                    təqdim edilmişdir.
+                  <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-100 text-xs text-blue-900 flex items-center justify-between gap-3">
+                    <span>
+                      <span className="font-bold">Yeni Sürücü Qeydiyyatı Tələbi:</span> Sürücünün
+                      şəxsi məlumatları, sürücülük vəsiqəsi və nəqliyyat vasitəsi qeydiyyatı aşağıda
+                      təqdim edilmişdir.
+                    </span>
+                    <button
+                      onClick={() => setEditMode((prev) => !prev)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-blue-200 text-blue-700 font-semibold shrink-0"
+                    >
+                      {editMode ? 'Baxış' : 'Redaktə et'}
+                    </button>
                   </div>
 
-                  {selectedItem.item.detailsJson ? (
+                  {saveMessage && <div className="text-xs text-emerald-700">{saveMessage}</div>}
+
+                  {editMode ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      {[
+                        ['firstName', 'Ad'],
+                        ['lastName', 'Soyad'],
+                        ['phone', 'Telefon'],
+                        ['email', 'E-poçt'],
+                        ['birthDate', 'Doğum tarixi'],
+                        ['idNumber', 'FİN'],
+                        ['licenseNumber', 'Vəsiqə №'],
+                        ['licenseExpiry', 'Vəsiqə bitmə tarixi'],
+                        ['tractorBrand', 'Marka'],
+                        ['tractorPlate', 'TIR nömrəsi'],
+                        ['tractorModel', 'Model'],
+                        ['trailerPlate', 'Qoşqu nömrəsi'],
+                        ['trailerType', 'Qoşqu növü'],
+                        ['referralCode', 'Referans kodu'],
+                      ].map(([key, label]) => (
+                        <label key={key} className="text-[11px] font-semibold text-slate-500">
+                          {label}
+                          <input
+                            className="mt-1 w-full text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                            value={editDetails[key] || ''}
+                            onChange={(e) => setEditDetails((prev) => ({ ...prev, [key]: e.target.value }))}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  ) : selectedItem.item.detailsJson ? (
                     (() => {
                       try {
                         const details = JSON.parse(selectedItem.item.detailsJson);
@@ -655,6 +741,7 @@ export const RequestsInboxView: React.FC = () => {
                               <div>Doğum tarixi: <span className="font-medium text-slate-900">{details.birthDate}</span></div>
                               <div>FİN: <span className="font-medium text-slate-900">{details.idNumber}</span></div>
                               <div>Şirkət növü: <span className="font-medium text-slate-900">{details.companyType}</span></div>
+                              <div>Referans: <span className="font-medium text-slate-900">{details.referralCode || '—'}</span></div>
                             </div>
 
                             <div className="p-3 bg-slate-50 rounded-xl space-y-2 border border-slate-100">
@@ -662,7 +749,7 @@ export const RequestsInboxView: React.FC = () => {
                                 Sürücülük Vəsiqəsi və Avtomobil
                               </div>
                               <div>Vəsiqə №: <span className="font-medium text-slate-900">{details.licenseNumber}</span></div>
-                              <div>Kateqoriyalar: <span className="font-medium text-slate-900">{details.licenseCategories?.join(', ')}</span></div>
+                              <div>Kateqoriyalar: <span className="font-medium text-slate-900">{Array.isArray(details.licenseCategories) ? details.licenseCategories.join(', ') : details.licenseCategories}</span></div>
                               <div>Bitmə tarixi: <span className="font-medium text-slate-900">{details.licenseExpiry}</span></div>
                               <div>Dartıcı (TIR): <span className="font-medium text-slate-900">{details.tractorBrand} ({details.tractorPlate})</span></div>
                               <div>Qoşqu: <span className="font-medium text-slate-900">{details.trailerPlate} ({details.trailerType})</span></div>
@@ -767,6 +854,16 @@ export const RequestsInboxView: React.FC = () => {
               >
                 {labels.btnCancel}
               </button>
+
+              {selectedItem.type === 'registrations' && editMode && (
+                <button
+                  onClick={saveEditedDetails}
+                  disabled={actionLoading}
+                  className="px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-xl"
+                >
+                  Yadda saxla
+                </button>
+              )}
 
               {selectedItem.item.status === 'pending' && (
                 <>

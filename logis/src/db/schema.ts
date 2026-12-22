@@ -85,6 +85,7 @@ export const drivers = pgTable('drivers', {
   gpsUpdatedAt: text('gps_updated_at'),
   gpsPermissionGranted: boolean('gps_permission_granted').default(true).notNull(),
   gpsActive: boolean('gps_active').default(true).notNull(),
+  referralCode: text('referral_code'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -381,4 +382,46 @@ export const auditLogs = pgTable('audit_logs', {
   performedBy: text('performed_by').notNull(),
   changeDetailsJson: text('change_details_json').notNull(),
   createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const driverRatings = pgTable('driver_ratings', {
+  id: text('id').primaryKey(),
+  driverId: text('driver_id').notNull(),
+  orderId: text('order_id'),
+  tripId: text('trip_id'),
+  score: integer('score').notNull(),
+  review: text('review'),
+  ratedBy: text('rated_by').notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const vehicleBrands = pgTable('vehicle_brands', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull().unique(),
+  isActive: boolean('is_active').default(true).notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const referralCodes = pgTable('referral_codes', {
+  id: text('id').primaryKey(),
+  code: text('code').notNull().unique(),
+  ownerName: text('owner_name').notNull(),
+  note: text('note'),
+  isActive: boolean('is_active').default(true).notNull(),
+  usageCount: integer('usage_count').default(0).notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const companySettings = pgTable('company_settings', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  legalName: text('legal_name').notNull(),
+  taxId: text('tax_id'),
+  phone: text('phone'),
+  email: text('email'),
+  country: text('country').default('Azərbaycan').notNull(),
+  city: text('city').default('Bakı').notNull(),
+  address: text('address'),
+  website: text('website'),
+  updatedAt: timestamp('updated_at').defaultNow(),
 });

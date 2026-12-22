@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   users,
@@ -15,6 +16,11 @@ import {
   driverMessages,
   loadInquiries,
   bankAccounts,
+  companySettings,
+  vehicleBrands,
+  referralCodes,
+  driverRatings,
+  invoices,
 } from './schema.ts';
 
 export async function runSeed() {
@@ -36,6 +42,21 @@ export async function runSeed() {
         email: 'adil.ulvi@gmail.com',
         role: 'admin',
         passwordHash: 'Admin1234!',
+      },
+    ]).onConflictDoNothing();
+
+    await db.insert(companySettings).values([
+      {
+        id: 'COMPANY-MAIN',
+        name: 'AzLogistics',
+        legalName: 'AzLogistics MMC',
+        taxId: '1405123456',
+        phone: '+994 12 500 00 00',
+        email: 'office@azlogistics.az',
+        country: 'Azərbaycan',
+        city: 'Bakı',
+        address: 'Bakı şəh., Nərimanov r., Atatürk pr. 15',
+        website: 'https://azlogistics.az',
       },
     ]).onConflictDoNothing();
 
@@ -112,6 +133,7 @@ export async function runSeed() {
         gpsUpdatedAt: '2026-11-02 09:15',
         gpsPermissionGranted: true,
         gpsActive: true,
+        referralCode: 'ELMIR2026',
       },
     ]).onConflictDoNothing();
 
@@ -593,6 +615,87 @@ export async function runSeed() {
         accountType: 'CASH',
       },
     ]).onConflictDoNothing();
+
+    const brandNames = [
+      'Mercedes-Benz', 'Volvo', 'Scania', 'MAN', 'DAF', 'Iveco',
+      'Renault Trucks', 'Ford Trucks', 'KamAZ', 'MAZ', 'Howo', 'Shacman',
+    ];
+    await db.insert(vehicleBrands).values(
+      brandNames.map((name, index) => ({
+        id: `BRD-${String(index + 1).padStart(3, '0')}`,
+        name,
+        isActive: true,
+      })),
+    ).onConflictDoNothing();
+
+    await db.insert(referralCodes).values([
+      {
+        id: 'REF-001',
+        code: 'ELMIR2026',
+        ownerName: 'Elmir Qasımov',
+        note: 'Daxili dispetçer kodu',
+        isActive: true,
+        usageCount: 1,
+      },
+      {
+        id: 'REF-002',
+        code: 'CASPIAN10',
+        ownerName: 'Caspian Freight Logistics MMC',
+        note: 'Tərəfdaş daşıyıcı kodu',
+        isActive: true,
+        usageCount: 0,
+      },
+    ]).onConflictDoNothing();
+
+    await db.insert(driverRatings).values([
+      {
+        id: 'RTG-001',
+        driverId: 'DRV-99401',
+        orderId: 'ORD-2026-072',
+        score: 5,
+        review: 'Yük vaxtında və zədəsiz təhvil verildi.',
+        ratedBy: 'Elmir Qasımov',
+      },
+    ]).onConflictDoNothing();
+
+    await db.insert(invoices).values([
+      {
+        id: 'INV-2026-014',
+        invoiceNumber: 'INV-2026-014',
+        orderId: 'ORD-2026-072',
+        invoiceType: 'SALES',
+        counterpartyType: 'CUSTOMER',
+        counterpartyName: 'SOCAR Polymer MMC',
+        subtotalAmount: 4200,
+        taxAmount: 756,
+        totalAmount: 4956,
+        paidAmount: 2000,
+        currency: 'EUR',
+        status: 'PARTIALLY_PAID',
+        issueDate: '2026-11-04',
+        dueDate: '2026-12-04',
+        notes: 'Bakı-İstanbul daşıması',
+      },
+      {
+        id: 'INV-2026-015',
+        invoiceNumber: 'INV-2026-015',
+        orderId: 'ORD-2026-081',
+        invoiceType: 'PURCHASE',
+        counterpartyType: 'CARRIER',
+        counterpartyName: 'Caspian Freight Logistics MMC',
+        subtotalAmount: 1800,
+        taxAmount: 0,
+        totalAmount: 1800,
+        paidAmount: 1800,
+        currency: 'EUR',
+        status: 'PAID',
+        issueDate: '2026-11-08',
+        dueDate: '2026-11-22',
+        notes: 'Daşıyıcı ödənişi',
+      },
+    ]).onConflictDoNothing();
+
+    await db.update(drivers).set({ referralCode: 'ELMIR2026' }).where(eq(drivers.id, 'DRV-99401'));
 
     console.log('Seed completed successfully with 0 duplicates.');
   } catch (error) {

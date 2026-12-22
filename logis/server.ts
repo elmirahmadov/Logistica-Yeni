@@ -28,6 +28,10 @@ import {
   bankAccounts,
   auditLogs,
   orderDocuments,
+  companySettings,
+  driverRatings,
+  vehicleBrands,
+  referralCodes,
 } from './src/db/schema.ts';
 import { eq, desc, or, and, inArray } from 'drizzle-orm';
 import { runSeed } from './src/db/seed.ts';
@@ -137,6 +141,7 @@ app.post('/api/auth/register-driver', async (req, res) => {
       companyContact,
       companyPhone,
       documents,
+      referralCode,
     } = req.body;
 
     if (!firstName || !lastName || !phone || !password) {
@@ -152,6 +157,21 @@ app.post('/api/auth/register-driver', async (req, res) => {
     const existing = await db.select().from(users).where(eq(users.phone, cleanPhone));
     if (existing.length > 0) {
       return res.status(400).json({ error: 'Bu telefon nömrəsi ilə artıq qeydiyyat mövcuddur.' });
+    }
+
+    let normalizedReferral: string | null = null;
+    if (referralCode && String(referralCode).trim()) {
+      const code = String(referralCode).trim().toUpperCase();
+      const matches = await db.select().from(referralCodes).where(eq(referralCodes.code, code));
+      const referral = matches[0];
+      if (!referral || !referral.isActive) {
+        return res.status(400).json({ error: 'Referans kodu tapılmadı və ya aktiv deyil' });
+      }
+      normalizedReferral = code;
+      await db
+        .update(referralCodes)
+        .set({ usageCount: (referral.usageCount || 0) + 1 })
+        .where(eq(referralCodes.id, referral.id));
     }
 
     const userUid = `USR-${Date.now().toString().slice(-6)}`;
@@ -198,6 +218,7 @@ app.post('/api/auth/register-driver', async (req, res) => {
       companyContact: companyContact || '',
       companyPhone: companyPhone || '',
       documents: documents || [],
+      referralCode: normalizedReferral,
     };
 
     // 3. Create Pending Registration Request in admin_requests table
@@ -395,8 +416,12 @@ app.post('/api/auth/admin-login', async (req, res) => {
     }
 
     const user = matchedUsers[0];
-    if (user.role !== 'admin' && user.role !== 'dispatcher') {
+    if (user.role !== 'admin' && user.role !== 'dispatcher' && user.role !== 'accountant') {
       return res.status(403).json({ error: 'Giriş qadağandır: Yalnız inzibatçı icazəsi olan istifadəçilər daxil ola bilər' });
+    }
+
+    if (!user.isActive) {
+      return res.status(403).json({ error: 'Bu hesab bağlanıb' });
     }
 
     if (user.passwordHash && user.passwordHash !== password) {
@@ -2347,6 +2372,7 @@ app.post('/api/requests/:id/approve', async (req, res) => {
             gpsUpdatedAt: now,
             gpsPermissionGranted: true,
             gpsActive: true,
+            referralCode: details.referralCode || null,
           });
 
           // Insert Tractor
@@ -2629,17 +2655,24 @@ app.get('/api/carriers', async (req, res) => {
     const vehicleList = await db.select().from(vehicles);
     const companies = await db.select().from(carrierCompanies);
 
+    const ratings = await db.select().from(driverRatings);
     const carriersData = driverList.map((d) => {
       const tractor = vehicleList.find((v) => v.driverId === d.id && v.vehicleType === 'TRACTOR');
       const trailer = vehicleList.find((v) => v.driverId === d.id && v.vehicleType === 'TRAILER');
       const company = companies.find((c) => c.id === d.carrierCompanyId);
+      const driverScores = ratings.filter((r) => r.driverId === d.id);
+      const ratingAverage = driverScores.length
+        ? driverScores.reduce((sum, r) => sum + Number(r.score || 0), 0) / driverScores.length
+        : 0;
 
       return {
         id: d.id,
         driverName: `${d.firstName} ${d.lastName}`,
         phone: d.phone,
+        email: d.email,
         companyName: company?.name || 'Fərdi Sürücü',
         tractorPlate: tractor?.plateNumber || '99-JH-412',
+        tractorBrand: tractor?.brand || '',
         tractorModel: tractor?.model || 'Volvo FH 500',
         trailerPlate: trailer?.plateNumber || '99-ZA-814',
         trailerType: trailer?.trailerType || 'curtain',
@@ -2649,12 +2682,604 @@ app.get('/api/carriers', async (req, res) => {
         city: d.lastGpsCity,
         country: d.lastGpsCountry,
         gpsUpdatedAt: d.gpsUpdatedAt,
+        gpsActive: d.gpsActive,
+        online: Boolean(d.gpsActive && d.lastGpsLat != null && d.lastGpsLng != null),
+        referralCode: d.referralCode,
+        ratingAverage,
+        ratingCount: driverScores.length,
+        ratings: driverScores,
       };
     });
 
     res.json(carriersData);
   } catch (error: any) {
     console.error('Error fetching carriers:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+const STAFF_ROLES = ['admin', 'dispatcher', 'accountant'] as const;
+
+async function writeAuditLog(
+  entityType: string,
+  entityId: string,
+  action: string,
+  performedBy: string,
+  details: Record<string, unknown>,
+) {
+  await db.insert(auditLogs).values({
+    id: `AUD-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    entityType,
+    entityId,
+    action,
+    performedBy,
+    changeDetailsJson: JSON.stringify(details),
+  });
+}
+
+async function getOrCreateCompanySettings() {
+  const rows = await db.select().from(companySettings).where(eq(companySettings.id, 'COMPANY-MAIN'));
+  if (rows[0]) return rows[0];
+
+  const defaults = {
+    id: 'COMPANY-MAIN',
+    name: 'AzLogistics',
+    legalName: 'AzLogistics MMC',
+    taxId: '1405123456',
+    phone: '+994 12 500 00 00',
+    email: 'office@azlogistics.az',
+    country: 'Azərbaycan',
+    city: 'Bakı',
+    address: 'Bakı şəh., Nərimanov r., Atatürk pr. 15',
+    website: 'https://azlogistics.az',
+  };
+  await db.insert(companySettings).values(defaults).onConflictDoNothing();
+  const created = await db.select().from(companySettings).where(eq(companySettings.id, 'COMPANY-MAIN'));
+  return created[0] || defaults;
+}
+
+app.get('/api/admin/settings/company', async (_req, res) => {
+  try {
+    const company = await getOrCreateCompanySettings();
+    res.json(company);
+  } catch (error: any) {
+    console.error('Error fetching company settings:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/admin/settings/company', async (req, res) => {
+  try {
+    const {
+      name,
+      legalName,
+      taxId,
+      phone,
+      email,
+      country,
+      city,
+      address,
+      website,
+      performedBy,
+    } = req.body || {};
+
+    if (!name?.trim() || !legalName?.trim()) {
+      return res.status(400).json({ error: 'Şirkət adı və hüquqi ad tələb olunur' });
+    }
+
+    await getOrCreateCompanySettings();
+    await db
+      .update(companySettings)
+      .set({
+        name: name.trim(),
+        legalName: legalName.trim(),
+        taxId: taxId?.trim() || null,
+        phone: phone?.trim() || null,
+        email: email?.trim() || null,
+        country: country?.trim() || 'Azərbaycan',
+        city: city?.trim() || 'Bakı',
+        address: address?.trim() || null,
+        website: website?.trim() || null,
+        updatedAt: new Date(),
+      })
+      .where(eq(companySettings.id, 'COMPANY-MAIN'));
+
+    await writeAuditLog('COMPANY_SETTINGS', 'COMPANY-MAIN', 'UPDATE', performedBy || 'admin', {
+      name,
+      legalName,
+      taxId,
+    });
+
+    const updated = await getOrCreateCompanySettings();
+    res.json(updated);
+  } catch (error: any) {
+    console.error('Error updating company settings:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/admin/account/profile', async (req, res) => {
+  try {
+    const { uid, fullName, department } = req.body || {};
+    if (!uid || !fullName?.trim()) {
+      return res.status(400).json({ error: 'Ad tələb olunur' });
+    }
+
+    const profiles = await db.select().from(adminProfiles).where(eq(adminProfiles.userId, uid));
+    if (profiles[0]) {
+      await db
+        .update(adminProfiles)
+        .set({
+          fullName: fullName.trim(),
+          department: department?.trim() || profiles[0].department,
+        })
+        .where(eq(adminProfiles.userId, uid));
+    } else {
+      await db.insert(adminProfiles).values({
+        userId: uid,
+        fullName: fullName.trim(),
+        department: department?.trim() || 'Operations',
+        permissionsJson: JSON.stringify(['ALL_ACCESS']),
+      });
+    }
+
+    await writeAuditLog('ADMIN_PROFILE', uid, 'UPDATE', fullName.trim(), { department });
+
+    const userRows = await db.select().from(users).where(eq(users.uid, uid));
+    const profileRows = await db.select().from(adminProfiles).where(eq(adminProfiles.userId, uid));
+    const user = userRows[0];
+    const profile = profileRows[0];
+    res.json({
+      uid,
+      email: user?.email,
+      phone: user?.phone,
+      role: user?.role,
+      fullName: profile?.fullName,
+      department: profile?.department,
+      permissions: JSON.parse(profile?.permissionsJson || '[]'),
+    });
+  } catch (error: any) {
+    console.error('Error updating admin profile:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/admin/account/password', async (req, res) => {
+  try {
+    const { uid, currentPassword, newPassword } = req.body || {};
+    if (!uid || !currentPassword || !newPassword) {
+      return res.status(400).json({ error: 'Cari və yeni şifrə tələb olunur' });
+    }
+    if (String(newPassword).length < 6) {
+      return res.status(400).json({ error: 'Yeni şifrə ən azı 6 simvol olmalıdır' });
+    }
+
+    const matched = await db.select().from(users).where(eq(users.uid, uid));
+    const user = matched[0];
+    if (!user) {
+      return res.status(404).json({ error: 'İstifadəçi tapılmadı' });
+    }
+    if (user.passwordHash && user.passwordHash !== currentPassword) {
+      return res.status(401).json({ error: 'Cari şifrə yanlışdır' });
+    }
+
+    await db.update(users).set({ passwordHash: newPassword }).where(eq(users.uid, uid));
+    await writeAuditLog('ADMIN_PASSWORD', uid, 'UPDATE', user.email || uid, { changed: true });
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Error updating admin password:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/admin/staff', async (_req, res) => {
+  try {
+    const staffUsers = await db.select().from(users).where(inArray(users.role, [...STAFF_ROLES]));
+    const profiles = await db.select().from(adminProfiles);
+    const profileByUser = new Map(profiles.map((p) => [p.userId, p]));
+
+    res.json(
+      staffUsers.map((user) => {
+        const profile = profileByUser.get(user.uid);
+        return {
+          uid: user.uid,
+          email: user.email,
+          phone: user.phone,
+          role: user.role,
+          isActive: user.isActive,
+          fullName: profile?.fullName || user.email || user.phone,
+          department: profile?.department || 'Operations',
+          createdAt: user.createdAt,
+        };
+      }),
+    );
+  } catch (error: any) {
+    console.error('Error fetching staff:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/admin/staff', async (req, res) => {
+  try {
+    const { fullName, email, phone, password, role, department, performedBy } = req.body || {};
+    if (!fullName?.trim() || !email?.trim() || !phone?.trim() || !password) {
+      return res.status(400).json({ error: 'Ad, e-poçt, telefon və şifrə tələb olunur' });
+    }
+    if (!STAFF_ROLES.includes(role)) {
+      return res.status(400).json({ error: 'Rol admin, dispatcher və ya accountant olmalıdır' });
+    }
+
+    const existing = await db
+      .select()
+      .from(users)
+      .where(or(eq(users.email, email.trim()), eq(users.phone, phone.trim())));
+    if (existing.length > 0) {
+      return res.status(409).json({ error: 'Bu e-poçt və ya telefon artıq istifadə olunur' });
+    }
+
+    const uid = `ADM-${Date.now().toString().slice(-6)}`;
+    await db.insert(users).values({
+      uid,
+      email: email.trim(),
+      phone: phone.trim(),
+      role,
+      passwordHash: password,
+      isActive: true,
+    });
+    await db.insert(adminProfiles).values({
+      userId: uid,
+      fullName: fullName.trim(),
+      department: department?.trim() || 'Operations',
+      permissionsJson: JSON.stringify(role === 'admin' ? ['ALL_ACCESS'] : [role.toUpperCase()]),
+    });
+
+    await writeAuditLog('STAFF_USER', uid, 'CREATE', performedBy || 'admin', { email, role });
+    res.json({ success: true, uid });
+  } catch (error: any) {
+    console.error('Error creating staff:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/admin/staff/:uid', async (req, res) => {
+  try {
+    const { uid } = req.params;
+    const { fullName, role, department, isActive, performedBy, actorUid } = req.body || {};
+
+    const matched = await db.select().from(users).where(eq(users.uid, uid));
+    const user = matched[0];
+    if (!user || !STAFF_ROLES.includes(user.role as any)) {
+      return res.status(404).json({ error: 'İşçi tapılmadı' });
+    }
+
+    if (role && !STAFF_ROLES.includes(role)) {
+      return res.status(400).json({ error: 'Yanlış rol' });
+    }
+
+    if (actorUid && actorUid === uid && isActive === false) {
+      return res.status(400).json({ error: 'Öz hesabınızı bağlaya bilməzsiniz' });
+    }
+
+    const nextRole = role || user.role;
+    const nextActive = typeof isActive === 'boolean' ? isActive : user.isActive;
+    if (user.role === 'admin' && (nextRole !== 'admin' || nextActive === false)) {
+      const activeAdmins = await db
+        .select()
+        .from(users)
+        .where(and(eq(users.role, 'admin'), eq(users.isActive, true)));
+      if (activeAdmins.length <= 1) {
+        return res.status(400).json({ error: 'Sistemdə ən azı bir aktiv admin qalmalıdır' });
+      }
+    }
+
+    await db
+      .update(users)
+      .set({
+        role: nextRole,
+        isActive: nextActive,
+      })
+      .where(eq(users.uid, uid));
+
+    const profiles = await db.select().from(adminProfiles).where(eq(adminProfiles.userId, uid));
+    if (profiles[0]) {
+      await db
+        .update(adminProfiles)
+        .set({
+          fullName: fullName?.trim() || profiles[0].fullName,
+          department: department?.trim() || profiles[0].department,
+          permissionsJson: JSON.stringify(nextRole === 'admin' ? ['ALL_ACCESS'] : [String(nextRole).toUpperCase()]),
+        })
+        .where(eq(adminProfiles.userId, uid));
+    }
+
+    await writeAuditLog('STAFF_USER', uid, 'UPDATE', performedBy || 'admin', {
+      role: nextRole,
+      isActive: nextActive,
+    });
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Error updating staff:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/admin/audit-logs', async (_req, res) => {
+  try {
+    const logs = await db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt));
+    res.json(logs.slice(0, 200));
+  } catch (error: any) {
+    console.error('Error fetching audit logs:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/brands', async (_req, res) => {
+  try {
+    const rows = await db.select().from(vehicleBrands).where(eq(vehicleBrands.isActive, true));
+    res.json(rows.map((row) => row.name));
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/admin/brands', async (_req, res) => {
+  try {
+    const rows = await db.select().from(vehicleBrands);
+    res.json(rows);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/admin/brands', async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Marka adı tələb olunur' });
+    const id = `BRD-${Date.now().toString().slice(-6)}`;
+    await db.insert(vehicleBrands).values({ id, name, isActive: true });
+    await writeAuditLog('VEHICLE_BRAND', id, 'CREATE', req.body?.performedBy || 'admin', { name });
+    res.json({ success: true, id });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/admin/brands/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const patch: { name?: string; isActive?: boolean } = {};
+    if (req.body?.name) patch.name = String(req.body.name).trim();
+    if (typeof req.body?.isActive === 'boolean') patch.isActive = req.body.isActive;
+    await db.update(vehicleBrands).set(patch).where(eq(vehicleBrands.id, id));
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/admin/referrals', async (_req, res) => {
+  try {
+    const codes = await db.select().from(referralCodes);
+    const driverList = await db.select().from(drivers);
+    const requests = await db.select().from(adminRequests).where(eq(adminRequests.requestType, 'REGISTRATION'));
+    const usages = [
+      ...driverList
+        .filter((d) => d.referralCode)
+        .map((d) => ({
+          source: 'driver',
+          id: d.id,
+          name: `${d.firstName} ${d.lastName}`,
+          phone: d.phone,
+          code: d.referralCode,
+        })),
+      ...requests
+        .map((item) => {
+          try {
+            const details = JSON.parse(item.detailsJson || '{}');
+            if (!details.referralCode) return null;
+            return {
+              source: 'request',
+              id: item.id,
+              name: item.driverName,
+              phone: details.phone,
+              code: details.referralCode,
+              status: item.status,
+            };
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean),
+    ];
+    res.json({ codes, usages });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/admin/referrals', async (req, res) => {
+  try {
+    const code = String(req.body?.code || '').trim().toUpperCase();
+    const ownerName = String(req.body?.ownerName || '').trim();
+    if (!code || !ownerName) return res.status(400).json({ error: 'Kod və sahib adı tələb olunur' });
+    const id = `REF-${Date.now().toString().slice(-6)}`;
+    await db.insert(referralCodes).values({
+      id,
+      code,
+      ownerName,
+      note: req.body?.note || null,
+      isActive: true,
+      usageCount: 0,
+    });
+    res.json({ success: true, id });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/admin/referrals/:id', async (req, res) => {
+  try {
+    const patch: { ownerName?: string; note?: string | null; isActive?: boolean } = {};
+    if (req.body?.ownerName) patch.ownerName = String(req.body.ownerName).trim();
+    if (req.body?.note !== undefined) patch.note = req.body.note || null;
+    if (typeof req.body?.isActive === 'boolean') patch.isActive = req.body.isActive;
+    await db.update(referralCodes).set(patch).where(eq(referralCodes.id, req.params.id));
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/admin/ratings', async (req, res) => {
+  try {
+    const { driverId, orderId, tripId, score, review, ratedBy } = req.body || {};
+    const numericScore = Number(score);
+    if (!driverId || !numericScore || numericScore < 1 || numericScore > 5) {
+      return res.status(400).json({ error: 'Sürücü və 1-5 arası xal tələb olunur' });
+    }
+    const id = `RTG-${Date.now().toString().slice(-6)}`;
+    await db.insert(driverRatings).values({
+      id,
+      driverId,
+      orderId: orderId || null,
+      tripId: tripId || null,
+      score: numericScore,
+      review: review || null,
+      ratedBy: ratedBy || 'Admin',
+    });
+    await writeAuditLog('DRIVER_RATING', id, 'CREATE', ratedBy || 'admin', { driverId, score: numericScore });
+    res.json({ success: true, id });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/admin/requests/:id/details', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const existing = await db.select().from(adminRequests).where(eq(adminRequests.id, id));
+    const requestItem = existing[0];
+    if (!requestItem) return res.status(404).json({ error: 'Müraciət tapılmadı' });
+
+    const current = requestItem.detailsJson ? JSON.parse(requestItem.detailsJson) : {};
+    const next = { ...current, ...(req.body?.details || {}) };
+    const driverName = `${next.firstName || ''} ${next.lastName || ''}`.trim() || requestItem.driverName;
+
+    await db
+      .update(adminRequests)
+      .set({
+        detailsJson: JSON.stringify(next),
+        driverName,
+        newValue: next.tractorPlate ? `${next.tractorPlate} / ${next.trailerPlate || ''}` : requestItem.newValue,
+      })
+      .where(eq(adminRequests.id, id));
+
+    const matchedDrivers = await db
+      .select()
+      .from(drivers)
+      .where(or(eq(drivers.userId, next.userId || requestItem.driverId), eq(drivers.phone, next.phone || '')));
+    const driver = matchedDrivers[0];
+    if (driver) {
+      await db
+        .update(drivers)
+        .set({
+          firstName: next.firstName || driver.firstName,
+          lastName: next.lastName || driver.lastName,
+          phone: next.phone || driver.phone,
+          email: next.email || driver.email,
+          birthDate: next.birthDate || driver.birthDate,
+          idNumber: next.idNumber || driver.idNumber,
+          licenseNumber: next.licenseNumber || driver.licenseNumber,
+          licenseCategories: Array.isArray(next.licenseCategories)
+            ? next.licenseCategories.join(', ')
+            : next.licenseCategories || driver.licenseCategories,
+          licenseExpiry: next.licenseExpiry || driver.licenseExpiry,
+          referralCode: next.referralCode || driver.referralCode,
+        })
+        .where(eq(drivers.id, driver.id));
+
+      if (next.tractorPlate || next.tractorBrand || next.tractorModel) {
+        const tractors = await db
+          .select()
+          .from(vehicles)
+          .where(and(eq(vehicles.driverId, driver.id), eq(vehicles.vehicleType, 'TRACTOR')));
+        if (tractors[0]) {
+          await db
+            .update(vehicles)
+            .set({
+              plateNumber: next.tractorPlate || tractors[0].plateNumber,
+              brand: next.tractorBrand || tractors[0].brand,
+              model: next.tractorModel || tractors[0].model,
+            })
+            .where(eq(vehicles.id, tractors[0].id));
+        }
+      }
+      if (next.trailerPlate || next.trailerType) {
+        const trailers = await db
+          .select()
+          .from(vehicles)
+          .where(and(eq(vehicles.driverId, driver.id), eq(vehicles.vehicleType, 'TRAILER')));
+        if (trailers[0]) {
+          await db
+            .update(vehicles)
+            .set({
+              plateNumber: next.trailerPlate || trailers[0].plateNumber,
+              trailerType: next.trailerType || trailers[0].trailerType,
+            })
+            .where(eq(vehicles.id, trailers[0].id));
+        }
+      }
+    }
+
+    await writeAuditLog('ADMIN_REQUEST', id, 'UPDATE', req.body?.performedBy || 'admin', { driverName });
+    res.json({ success: true, details: next, driverName });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/admin/notifications', async (_req, res) => {
+  try {
+    const [regs, changes, messages, inquiries] = await Promise.all([
+      db.select().from(adminRequests).where(and(eq(adminRequests.requestType, 'REGISTRATION'), eq(adminRequests.status, 'pending'))),
+      db.select().from(adminRequests).where(and(eq(adminRequests.requestType, 'PROFILE_CHANGE'), eq(adminRequests.status, 'pending'))),
+      db.select().from(driverMessages).where(eq(driverMessages.status, 'sent')),
+      db.select().from(loadInquiries).where(eq(loadInquiries.status, 'submitted')),
+    ]);
+
+    const items = [
+      ...regs.map((item) => ({ id: item.id, kind: 'registration', title: 'Yeni qeydiyyat', driverName: item.driverName, at: item.submittedAt })),
+      ...changes.map((item) => ({ id: item.id, kind: 'change', title: 'Məlumat dəyişikliyi', driverName: item.driverName, at: item.submittedAt })),
+      ...messages.map((item) => ({ id: item.id, kind: 'message', title: 'Sürücü mesajı', driverName: item.driverName, at: item.createdAt })),
+      ...inquiries.map((item) => ({ id: item.id, kind: 'inquiry', title: 'Yük təklifi', driverName: item.driverName, at: item.createdAt })),
+    ].sort((a, b) => String(b.at || '').localeCompare(String(a.at || ''))).slice(0, 12);
+
+    res.json({ total: items.length, items });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/admin/finance', async (_req, res) => {
+  try {
+    const accounts = await db.select().from(bankAccounts);
+    const invoiceList = await db.select().from(invoices);
+    const sales = invoiceList.filter((item) => item.invoiceType === 'SALES');
+    const purchases = invoiceList.filter((item) => item.invoiceType === 'PURCHASE');
+    const sum = (rows: typeof invoiceList, field: 'totalAmount' | 'paidAmount') =>
+      rows.reduce((acc, row) => acc + Number(row[field] || 0), 0);
+    res.json({
+      accounts,
+      invoices: invoiceList,
+      summary: {
+        salesTotal: sum(sales, 'totalAmount'),
+        salesPaid: sum(sales, 'paidAmount'),
+        purchaseTotal: sum(purchases, 'totalAmount'),
+        purchasePaid: sum(purchases, 'paidAmount'),
+        bankBalanceAzn: accounts.filter((a) => a.currency === 'AZN').reduce((acc, a) => acc + Number(a.balance || 0), 0),
+      },
+    });
+  } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 });

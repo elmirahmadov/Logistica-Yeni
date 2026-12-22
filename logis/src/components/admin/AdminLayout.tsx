@@ -13,6 +13,8 @@ import { LoadsManagementView } from './operations/LoadsManagementView';
 import { OrdersManagementView } from './operations/OrdersManagementView';
 import { CustomersManagementView } from './customers/CustomersManagementView';
 import { AdminDriverTripsView } from './trips/AdminDriverTripsView';
+import { AdminSettingsView, SettingsSection } from './settings/AdminSettingsView';
+import { FinanceView } from './finance/FinanceView';
 import {
   Inbox,
   Truck,
@@ -24,9 +26,13 @@ import {
   Settings,
   LogOut,
   Globe,
-  ArrowLeft,
   ChevronRight,
-  Database,
+  ChevronDown,
+  KeyRound,
+  ScrollText,
+  Bell,
+  Truck as TruckIcon,
+  Ticket,
 } from 'lucide-react';
 
 export type AdminTab =
@@ -50,7 +56,7 @@ interface AdminLayoutProps {
   currentPath?: string;
   onNavigate?: (path: string) => void;
   onLogout: () => void;
-  onNavigateToDriverApp: () => void;
+  onAdminUserChange?: (admin: AdminLayoutProps['adminUser']) => void;
 }
 
 export const AdminLayout: React.FC<AdminLayoutProps> = ({
@@ -58,7 +64,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   currentPath = '/admin',
   onNavigate,
   onLogout,
-  onNavigateToDriverApp,
+  onAdminUserChange,
 }) => {
   const { language, setLanguage } = useTranslation();
 
@@ -75,6 +81,25 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   };
 
   const [activeTab, setActiveTab] = useState<AdminTab>(getInitialTab);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<Array<{ id: string; title: string; driverName: string; at?: string }>>([]);
+
+  React.useEffect(() => {
+    const loadNotifications = async () => {
+      try {
+        const res = await fetch('/api/admin/notifications');
+        if (res.ok) {
+          const data = await res.json();
+          setNotifications(Array.isArray(data.items) ? data.items : []);
+        }
+      } catch {
+        setNotifications([]);
+      }
+    };
+    loadNotifications();
+    const timer = window.setInterval(loadNotifications, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Sync tab with external navigation if currentPath changes
   React.useEffect(() => {
@@ -84,9 +109,48 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   const handleTabChange = (tab: AdminTab) => {
     setActiveTab(tab);
     if (onNavigate) {
-      onNavigate(`/admin/${tab}`);
+      onNavigate(tab === 'settings' ? '/admin/settings/company' : `/admin/${tab}`);
     }
   };
+
+  const settingsSection: SettingsSection = currentPath.includes('/admin/settings/password')
+    ? 'password'
+    : currentPath.includes('/admin/settings/users')
+      ? 'users'
+    : currentPath.includes('/admin/settings/audit')
+      ? 'audit'
+      : currentPath.includes('/admin/settings/brands')
+        ? 'brands'
+        : currentPath.includes('/admin/settings/referrals')
+          ? 'referrals'
+          : 'company';
+
+  const settingsItems = {
+    az: [
+      { id: 'company' as SettingsSection, label: 'Şirkət məlumatları', icon: Building2 },
+      { id: 'password' as SettingsSection, label: 'Şifrə', icon: KeyRound },
+      { id: 'users' as SettingsSection, label: 'İstifadəçilər və rollar', icon: Users },
+      { id: 'audit' as SettingsSection, label: 'Audit jurnalı', icon: ScrollText },
+      { id: 'brands' as SettingsSection, label: 'Maşın markaları', icon: TruckIcon },
+      { id: 'referrals' as SettingsSection, label: 'Referans kodları', icon: Ticket },
+    ],
+    ru: [
+      { id: 'company' as SettingsSection, label: 'Данные компании', icon: Building2 },
+      { id: 'password' as SettingsSection, label: 'Пароль', icon: KeyRound },
+      { id: 'users' as SettingsSection, label: 'Пользователи и роли', icon: Users },
+      { id: 'audit' as SettingsSection, label: 'Журнал аудита', icon: ScrollText },
+      { id: 'brands' as SettingsSection, label: 'Марки машин', icon: TruckIcon },
+      { id: 'referrals' as SettingsSection, label: 'Реферальные коды', icon: Ticket },
+    ],
+    en: [
+      { id: 'company' as SettingsSection, label: 'Company details', icon: Building2 },
+      { id: 'password' as SettingsSection, label: 'Password', icon: KeyRound },
+      { id: 'users' as SettingsSection, label: 'Users and roles', icon: Users },
+      { id: 'audit' as SettingsSection, label: 'Audit log', icon: ScrollText },
+      { id: 'brands' as SettingsSection, label: 'Vehicle brands', icon: TruckIcon },
+      { id: 'referrals' as SettingsSection, label: 'Referral codes', icon: Ticket },
+    ],
+  }[language];
 
   // 8 independent top-level sections in exact required order:
   // 1. Tələblər
@@ -99,56 +163,50 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   // 8. Parametrlər
   const navItems = {
     az: [
-      { id: 'requests' as AdminTab, label: 'Tələblər', icon: Inbox, badge: 'Aktiv' },
-      { id: 'loads' as AdminTab, label: 'Yüklər (Daşımalar)', icon: Truck, badge: 'Aktiv' },
-      { id: 'orders' as AdminTab, label: 'Sifarişlər', icon: Layers, badge: 'Aktiv' },
-      { id: 'customers' as AdminTab, label: 'Müştərilər', icon: Building2, badge: 'Aktiv' },
-      { id: 'carriers' as AdminTab, label: 'Daşıyıcılar', icon: Users, badge: 'Faza 5' },
-      { id: 'finance' as AdminTab, label: 'Maliyyə', icon: Wallet, badge: 'Faza 4' },
-      { id: 'trips' as AdminTab, label: 'Səfərlər', icon: Route, badge: 'Sürücü' },
-      { id: 'settings' as AdminTab, label: 'Parametrlər', icon: Settings, badge: 'Faza 6' },
+      { id: 'requests' as AdminTab, label: 'Tələblər', icon: Inbox },
+      { id: 'loads' as AdminTab, label: 'Yüklər (Daşımalar)', icon: Truck },
+      { id: 'orders' as AdminTab, label: 'Sifarişlər', icon: Layers },
+      { id: 'customers' as AdminTab, label: 'Müştərilər', icon: Building2 },
+      { id: 'carriers' as AdminTab, label: 'Daşıyıcılar', icon: Users },
+      { id: 'finance' as AdminTab, label: 'Maliyyə', icon: Wallet },
+      { id: 'trips' as AdminTab, label: 'Səfərlər', icon: Route },
+      { id: 'settings' as AdminTab, label: 'Parametrlər', icon: Settings },
     ],
     ru: [
-      { id: 'requests' as AdminTab, label: 'Запросы', icon: Inbox, badge: 'Актив' },
-      { id: 'loads' as AdminTab, label: 'Грузы (Перевозки)', icon: Truck, badge: 'Актив' },
-      { id: 'orders' as AdminTab, label: 'Заказы', icon: Layers, badge: 'Актив' },
-      { id: 'customers' as AdminTab, label: 'Клиенты', icon: Building2, badge: 'Актив' },
-      { id: 'carriers' as AdminTab, label: 'Перевозчики', icon: Users, badge: 'Фаза 5' },
-      { id: 'finance' as AdminTab, label: 'Финансы', icon: Wallet, badge: 'Фаза 4' },
-      { id: 'trips' as AdminTab, label: 'Рейсы (Водители)', icon: Route, badge: 'Водитель' },
-      { id: 'settings' as AdminTab, label: 'Параметры', icon: Settings, badge: 'Фаза 6' },
+      { id: 'requests' as AdminTab, label: 'Запросы', icon: Inbox },
+      { id: 'loads' as AdminTab, label: 'Грузы (Перевозки)', icon: Truck },
+      { id: 'orders' as AdminTab, label: 'Заказы', icon: Layers },
+      { id: 'customers' as AdminTab, label: 'Клиенты', icon: Building2 },
+      { id: 'carriers' as AdminTab, label: 'Перевозчики', icon: Users },
+      { id: 'finance' as AdminTab, label: 'Финансы', icon: Wallet },
+      { id: 'trips' as AdminTab, label: 'Рейсы (Водители)', icon: Route },
+      { id: 'settings' as AdminTab, label: 'Параметры', icon: Settings },
     ],
     en: [
-      { id: 'requests' as AdminTab, label: 'Requests', icon: Inbox, badge: 'Active' },
-      { id: 'loads' as AdminTab, label: 'Loads (Transports)', icon: Truck, badge: 'Active' },
-      { id: 'orders' as AdminTab, label: 'Orders', icon: Layers, badge: 'Active' },
-      { id: 'customers' as AdminTab, label: 'Customers', icon: Building2, badge: 'Active' },
-      { id: 'carriers' as AdminTab, label: 'Carriers', icon: Users, badge: 'Phase 5' },
-      { id: 'finance' as AdminTab, label: 'Finance', icon: Wallet, badge: 'Phase 4' },
-      { id: 'trips' as AdminTab, label: 'Driver Trips', icon: Route, badge: 'Driver' },
-      { id: 'settings' as AdminTab, label: 'Settings', icon: Settings, badge: 'Phase 6' },
+      { id: 'requests' as AdminTab, label: 'Requests', icon: Inbox },
+      { id: 'loads' as AdminTab, label: 'Loads (Transports)', icon: Truck },
+      { id: 'orders' as AdminTab, label: 'Orders', icon: Layers },
+      { id: 'customers' as AdminTab, label: 'Customers', icon: Building2 },
+      { id: 'carriers' as AdminTab, label: 'Carriers', icon: Users },
+      { id: 'finance' as AdminTab, label: 'Finance', icon: Wallet },
+      { id: 'trips' as AdminTab, label: 'Driver Trips', icon: Route },
+      { id: 'settings' as AdminTab, label: 'Settings', icon: Settings },
     ],
   }[language];
 
   const labels = {
     az: {
       enterpriseTag: 'İdarəetmə Paneli',
-      dbConnected: 'Cloud SQL PostgreSQL Aktivdir',
-      driverPortal: 'Sürücü Tətbiqi',
       logout: 'Çıxış',
       breadcrumbsHome: 'İdarəetmə',
     },
     ru: {
       enterpriseTag: 'Панель Управления',
-      dbConnected: 'Cloud SQL PostgreSQL Активен',
-      driverPortal: 'Приложение Водителя',
       logout: 'Выйти',
       breadcrumbsHome: 'Управление',
     },
     en: {
       enterpriseTag: 'Control Panel',
-      dbConnected: 'Cloud SQL PostgreSQL Active',
-      driverPortal: 'Driver App',
       logout: 'Logout',
       breadcrumbsHome: 'Control Center',
     },
@@ -157,7 +215,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   return (
     <div className="min-h-screen bg-slate-100/70 text-slate-900 flex antialiased">
       {/* 240px Fixed Left Sidebar */}
-      <aside className="w-60 bg-slate-900 text-slate-300 flex flex-col justify-between shrink-0 border-r border-slate-800 z-30 select-none">
+      <aside className="w-64 bg-slate-900 text-slate-300 flex flex-col justify-between shrink-0 border-r border-slate-800 z-30 select-none">
         <div>
           {/* Brand header */}
           <div className="p-5 border-b border-slate-800 flex items-center gap-3">
@@ -183,46 +241,54 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               const Icon = item.icon;
               const isActive = activeTab === item.id;
               return (
-                <button
-                  key={item.id}
-                  onClick={() => handleTabChange(item.id)}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition cursor-pointer ${
-                    isActive
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                    <span>{item.label}</span>
-                  </div>
-                  {item.badge && (
-                    <span
-                      className={`text-[9px] px-1.5 py-0.5 rounded font-semibold tracking-wider ${
-                        isActive
-                          ? 'bg-white/20 text-white'
-                          : item.id === 'requests'
-                          ? 'bg-emerald-500/20 text-emerald-400'
-                          : 'bg-slate-800 text-slate-500'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
+                <div key={item.id}>
+                  <button
+                    onClick={() => handleTabChange(item.id)}
+                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition cursor-pointer ${
+                      isActive
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                      <span>{item.label}</span>
+                    </div>
+                    {item.id === 'settings' && (
+                      isActive ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  {item.id === 'settings' && isActive && (
+                    <div className="mt-1 ml-3 pl-3 border-l border-slate-700 space-y-1">
+                      {settingsItems.map((sub) => {
+                        const SubIcon = sub.icon;
+                        const subActive = settingsSection === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            onClick={() => onNavigate?.(`/admin/settings/${sub.id}`)}
+                            className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-[11px] font-medium transition cursor-pointer ${
+                              subActive
+                                ? 'bg-slate-800 text-white'
+                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                            }`}
+                          >
+                            <SubIcon className="w-3.5 h-3.5" />
+                            <span>{sub.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
-                </button>
+                </div>
               );
             })}
           </nav>
         </div>
 
-        {/* Sidebar Footer: System DB connection & Profile */}
-        <div className="p-4 border-t border-slate-800 space-y-3">
-          <div className="flex items-center gap-2 text-[10px] text-emerald-400 bg-emerald-950/40 border border-emerald-800/40 px-2.5 py-1.5 rounded-lg">
-            <Database className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-            <span className="truncate">{labels.dbConnected}</span>
-          </div>
-
-          <div className="flex items-center justify-between pt-2">
+        {/* Sidebar Footer: Profile */}
+        <div className="p-4 border-t border-slate-800">
+          <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 overflow-hidden">
               <div className="w-8 h-8 rounded-full bg-blue-900 border border-blue-700 flex items-center justify-center text-xs font-bold text-blue-200 shrink-0">
                 {adminUser.fullName ? adminUser.fullName.charAt(0) : 'A'}
@@ -259,10 +325,54 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             <span className="text-slate-900 font-semibold">
               {navItems.find((n) => n.id === activeTab)?.label}
             </span>
+            {activeTab === 'settings' && (
+              <>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
+                <span className="text-slate-900 font-semibold">
+                  {settingsItems.find((n) => n.id === settingsSection)?.label}
+                </span>
+              </>
+            )}
           </div>
 
           {/* Right Header Actions */}
           <div className="flex items-center gap-3">
+            <div className="relative">
+              <button
+                onClick={() => setNotificationsOpen((prev) => !prev)}
+                className="relative p-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900"
+                title="Bildirişlər"
+              >
+                <Bell className="w-4 h-4" />
+                {notifications.length > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+                    {notifications.length}
+                  </span>
+                )}
+              </button>
+              {notificationsOpen && (
+                <div className="absolute right-0 mt-2 w-80 bg-white border border-slate-200 rounded-xl shadow-lg z-30 overflow-hidden">
+                  <div className="px-3 py-2 border-b border-slate-100 text-xs font-semibold text-slate-700">Inbox bildirişləri</div>
+                  {notifications.length === 0 ? (
+                    <div className="px-3 py-4 text-xs text-slate-400">Yeni bildiriş yoxdur</div>
+                  ) : (
+                    notifications.map((item) => (
+                      <button
+                        key={`${item.id}-${item.title}`}
+                        onClick={() => {
+                          setNotificationsOpen(false);
+                          onNavigate?.('/admin');
+                        }}
+                        className="w-full text-left px-3 py-2 hover:bg-slate-50 border-b border-slate-50"
+                      >
+                        <div className="text-xs font-semibold text-slate-800">{item.title}</div>
+                        <div className="text-[11px] text-slate-500">{item.driverName} · {item.at || ''}</div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
             {/* Language Switcher */}
             <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
               <Globe className="w-3.5 h-3.5 text-slate-400 ml-1.5" />
@@ -280,15 +390,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 </button>
               ))}
             </div>
-
-            {/* Switch to Driver Portal */}
-            <button
-              onClick={onNavigateToDriverApp}
-              className="flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200 transition cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 text-slate-500" />
-              <span className="hidden sm:inline">{labels.driverPortal}</span>
-            </button>
           </div>
         </header>
 
@@ -304,27 +405,16 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
 
           {activeTab === 'carriers' && <AdminDriversDirectoryView />}
 
-          {activeTab === 'finance' && (
-            <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 shadow-xs max-w-xl mx-auto mt-8">
-              <Wallet className="w-12 h-12 text-emerald-600 mx-auto mb-3" />
-              <h2 className="text-lg font-bold text-slate-900">Maliyyə və Hesabatlar (Faza 4 & 6)</h2>
-              <p className="text-xs text-slate-500 mt-1.5">
-                Çoxxətli invoysların formalaşdırılması, debitor/kreditor yaşlandırması və bank hesabı
-                qalıqları Faza 4 və 6-da təqdim ediləcək.
-              </p>
-            </div>
-          )}
+          {activeTab === 'finance' && <FinanceView />}
 
           {activeTab === 'trips' && <AdminDriverTripsView />}
 
           {activeTab === 'settings' && (
-            <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 shadow-xs max-w-xl mx-auto mt-8">
-              <Settings className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-              <h2 className="text-lg font-bold text-slate-900">Sistem Parametrləri və RBAC (Faza 6)</h2>
-              <p className="text-xs text-slate-500 mt-1.5">
-                İnzibatçı rolları, icazələr və sənəd şablonları konfiqurasiyası Faza 6-da aktivləşdiriləcək.
-              </p>
-            </div>
+            <AdminSettingsView
+              section={settingsSection}
+              adminUser={adminUser}
+              onAdminUserChange={onAdminUserChange}
+            />
           )}
         </main>
       </div>
